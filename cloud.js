@@ -10,7 +10,7 @@ async function connect() {
   const F = await import('./vendor/firebase.js'), app = F.initializeApp(firebaseConfig), auth = F.getAuth(app), fs = F.initializeFirestore(app, {});
   // Anonymous sign-in: no account for the player.
   await new Promise((ok, no) => { const t = setTimeout(() => no(new Error('auth-timeout')), 15000), stop = F.onAuthStateChanged(auth, u => { if (u) { clearTimeout(t); stop(); ok(); } }); F.signInAnonymously(auth).catch(() => {}); });
-  // Her progress is the family document; the parent's prizes, code and name are a second one, so two devices never overwrite each other.
+  // Her progress is the family document; the parent's code and name are a second one, so two devices never overwrite each other.
   const ref = path => F.doc(fs, 'families', path === 'math/parent' ? key + '-parent' : key);
   const wrap = s => ({ exists: s.exists(), data: () => s.data(), metadata: { fromCache: s.metadata.fromCache } });
   const first = await F.getDoc(ref('math/progress'));

@@ -1,6 +1,6 @@
 # Math 8 climb
 
-A practice app for testing out of 8th grade math. Questions are sorted into the topics on the exam, with short lessons, a daily set, timed practice tests, mystery prizes and a parent page.
+A practice app for testing out of 8th grade math. Questions are sorted into the topics on the exam, with short lessons, a daily set, timed practice tests and a parent page.
 
 - `questions.js`: lessons and question generators, one per skill. A skill ID and a seed always make the same question.
 - `app.js`, `index.html`: the app.
