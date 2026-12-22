@@ -1,5 +1,5 @@
 // Offline support. Change VERSION on each release so old files are cleared. Only this app's caches (m8-) are touched.
-const VERSION = 'm8-2026-12-22a';
+const VERSION = 'm8-2026-12-22b';
 const SHELL = ['./', 'index.html', 'app.js', 'questions.js', 'cloud.js', 'firebase-config.js', 'vendor/firebase.js', 'vendor/qrcode.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => {
   // cache: 'reload' skips the browser's own short-term cache, so a new version never stores old files

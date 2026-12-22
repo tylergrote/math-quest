@@ -27,7 +27,7 @@ function save(which) {
   if (ready) { clearTimeout(timer); timer = setTimeout(push, 700); }
 }
 async function push() {
-  if (!db || !ready) return;
+  if (!db || !ready || !G.code) return; // nothing is stored until a parent has set it up
   try {
     const p = JSON.stringify(P), g = JSON.stringify(G);
     if (p !== sentP) { await db.doc('math/progress').set({ json: p }); sentP = p; }
