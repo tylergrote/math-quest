@@ -3,6 +3,8 @@
 import { firebaseConfig } from './firebase-config.js';
 const APP = 'math', key = window.__m8Key;
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['127.0.0.1', 'localhost'].includes(location.hostname))) navigator.serviceWorker.register('sw.js').catch(() => {});
+// A new version took over: reload into it, unless she's in the middle of questions or a parent is typing.
+if ('serviceWorker' in navigator && navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (!document.querySelector('.opt, form, dialog[open]')) location.reload(); });
 
 async function connect() {
   const F = await import('./vendor/firebase.js'), app = F.initializeApp(firebaseConfig), auth = F.getAuth(app), fs = F.initializeFirestore(app, {});

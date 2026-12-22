@@ -67,6 +67,14 @@ nav button[aria-current]{background:#fff;color:#2646d4}
 .hero text{fill:#fff;font:500 14px Lexend,sans-serif}
 @media(max-width:760px){.hero .w{grid-template-columns:minmax(0,1fr);gap:16px;padding-block:22px 24px}.hero svg{height:230px}}
 .week{display:flex;gap:6px;margin-top:18px}.week span{flex:0 0 38px;height:44px;border-radius:9px;border:2px solid #ffffff60;display:grid;place-items:center;font-size:14px;font-weight:600}.week .on{background:var(--pk);border-color:var(--pk);color:#151a3d}.week .now{border-color:#fff}
+/* welcome */
+.wel{background:var(--co);color:#fff;background-image:linear-gradient(#ffffff14 1px,transparent 1px),linear-gradient(90deg,#ffffff14 1px,transparent 1px);background-size:28px 28px;min-height:calc(100dvh - 40px);display:grid;align-items:center}
+.wel>div{width:100%;max-width:1040px;margin:0 auto;padding:24px 22px 40px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 48px;align-items:center}
+@media(max-width:900px){.wel>div{grid-template-columns:minmax(0,1fr);max-width:600px;gap:32px}}
+.wel svg{display:block;width:100%;max-width:540px;max-height:42dvh;margin:0 auto}.wel svg text{fill:#fff;font:600 18px Lexend,sans-serif}
+.wel h1{font-size:clamp(32px,5vw,46px);line-height:1.08;font-weight:700;outline:0}.wel p{margin-top:14px;font-size:18px;max-width:46ch}.wel .row{margin-top:26px}
+.lk{background:none;border:0;color:#fff;min-height:48px;padding:8px 12px;text-decoration:underline;text-underline-offset:4px}
+.pg{display:flex;gap:8px;margin-top:24px}.pg u{width:26px;height:8px;border-radius:4px;background:#ffffff50}.pg .on{background:#ffd43b}
 /* topics */
 .sec{padding-block:32px}
 .tops{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:16px;margin-top:18px}
