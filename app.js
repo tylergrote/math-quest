@@ -8,7 +8,7 @@ const daysTo = s => Math.round((dt(s) - dt(today())) / 864e5), nice = s => dt(s)
 const TEST = '2027-06-02', SIGN = ['2027-04-16', '2027-04-29'], PASS = 52, FULL = 65, EXAM = TOPICS.filter(t => t.w), topicOf = k => TOPICS.find(t => t.k.includes(k));
 
 // ---------- saved data. P = her progress. G = parent settings. Kept apart so two devices never overwrite each other. ----------
-const blankP = e => ({ v: 1, e: e || 0, sk: {}, days: {}, hist: {}, tests: [], miss: {}, chk: {}, les: {}, seen: {}, dr: {}, td: null });
+const blankP = e => ({ v: 1, e: e || 0, sk: {}, days: {}, hist: {}, tests: [], miss: {}, chk: {}, les: {}, seen: {}, dr: {}, td: null, log: [] });
 let P = blankP(), G = { v: 1, u: 0, e: 0, name: '', code: '' }, ses = null, sync = 'device';
 const LS = { get(k) { try { return JSON.parse(localStorage.getItem('m8-' + k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem('m8-' + k, JSON.stringify(v)); } catch {} } };
 function mergeP(a, b) {
@@ -18,6 +18,7 @@ function mergeP(a, b) {
   for (const d of new Set([...Object.keys(a.days), ...Object.keys(b.days)])) o.days[d] = Math.max(a.days[d] || 0, b.days[d] || 0);
   for (const f of ['hist', 'chk', 'les', 'seen']) o[f] = { ...(b[f] || {}), ...(a[f] || {}) };
   for (const d of new Set([...Object.keys(a.dr || {}), ...Object.keys(b.dr || {})])) { const x = a.dr?.[d] || [0, 0], y = b.dr?.[d] || [0, 0]; o.dr[d] = y[0] + y[1] > x[0] + x[1] ? y : x; }
+  o.log = [...new Set([...(a.log || []), ...(b.log || [])])].sort().slice(-4000);
   const sz = t => t ? Object.values(t.sk).reduce((n, v) => n + v[0] + v[1], 0) : 0; o.td = !a.td ? b.td : !b.td ? a.td : a.td.d !== b.td.d ? (a.td.d > b.td.d ? a.td : b.td) : sz(b.td) > sz(a.td) ? b.td : a.td;
   o.daily = [a.daily, b.daily].filter(Boolean).sort().pop();
   o.tests = [...new Map([...b.tests, ...a.tests].map(t => [t.id, t])).values()].sort((x, y) => x.id - y.id);
@@ -53,7 +54,7 @@ async function connect() {
     db.doc('math/parent').onSnapshot(s => { if (takeG(parse(s))) { LS.set('g', G); if (idle()) draw(); } }, () => {});
   } catch { setSync('offline'); if (window.__m8Join) { joinErr = true; draw(); } }
 }
-const idle = () => view !== 'ses' && !document.activeElement?.matches('input');
+const idle = () => view !== 'ses' && view !== 'log' && !document.activeElement?.matches('input');
 
 // ---------- learning rules ----------
 const rec = k => P.sk[k] || { n: 0, c: 0, h: '', dd: 0, t: '', st: '', due: '', rk: '', rc: 0, f: 0 };
@@ -62,7 +63,10 @@ const right = h => [...h].filter(x => x === '1').length;
 const isD = k => rec(k).st === 'D', active = k => !isD(k) && !!P.les[k], stuck = k => { const r = rec(k); return active(k) && (r.f >= 2 || (r.h.length === 10 && right(r.h) <= 5)); };
 const state = k => { const r = rec(k); return r.st === 'D' ? 'D' : stuck(k) ? 'H' : active(k) ? 'L' : ''; };
 const doneT = t => t.k.every(isD);
-function answer(k, ok, mode, s) {
+// Every question she answers, as 'time|skill|seed|choice|right|mode'. Skill + seed rebuild the exact question, so generators in questions.js must not change for existing skills.
+let lastT = 0;
+function answer(k, ok, mode, s, pick) {
+  if (s != null) { lastT = Math.max(Date.now(), lastT + 1); (P.log ||= []).push([lastT, k, s, pick ?? '', ok ? 1 : 0, mode[0]].join('|')); if (P.log.length > 4000) P.log.shift(); }
   const r = { ...rec(k) }, d = today(); r.n++; if (ok) r.c++; r.h = (r.h + (ok ? 1 : 0)).slice(-10); if (r.t !== d) r.dd++; r.t = d; if (!r.st) r.st = 'L';
   if (mode === 'recheck') {
     r.rk += ok ? 1 : 0;
@@ -116,7 +120,7 @@ function startTest(full) {
 function pick(i) {
   if (ses.type === 'test') { ses.ans[ses.i] = ses.ans[ses.i] === i ? -1 : i; save(); draw(); return; }
   if (cur().r != null) return; const it = cur(), q = question(), ok = i === q.a; it.r = ok ? 1 : 0; it.p = i;
-  answer(it.k, ok, ses.type === 'check' ? 'check' : it.m || 'practice', it.s); ses.res.push({ k: it.k, ok });
+  answer(it.k, ok, ses.type === 'check' ? 'check' : it.m || 'practice', it.s, i); ses.res.push({ k: it.k, ok });
   if (ses.type === 'check') { if (ok && !it.two) ses.items.splice(ses.i + 1, 0, { k: it.k, two: 1 }); else if (ok && it.two) { const r = P.sk[it.k]; r.st = 'D'; r.kn = 1; r.due = addDays(today(), 21); } save(); next(); return; }
   save(); draw(); $('#fb')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
@@ -130,7 +134,7 @@ function finish() {
   ses.done = 1; save(); draw(); scrollTo(0, 0);
 }
 function gradeTest() {
-  const by = {}; let c = 0; ses.items.forEach((it, i) => { const q = make(it.k, it.s), ok = ses.ans[i] === q.a, t = topicOf(it.k).id; by[t] = by[t] || [0, 0]; by[t][1]++; if (ok) { by[t][0]++; c++; } answer(it.k, ok, 'test', it.s); });
+  const by = {}; let c = 0; ses.items.forEach((it, i) => { const q = make(it.k, it.s), ok = ses.ans[i] === q.a, t = topicOf(it.k).id; by[t] = by[t] || [0, 0]; by[t][1]++; if (ok) { by[t][0]++; c++; } answer(it.k, ok, 'test', it.s, ses.ans[i]); });
   const T = { id: Date.now(), d: today(), full: ses.full ? 1 : 0, c, n: ses.items.length, by, w: ses.items.map((it, i) => ({ k: it.k, s: it.s, a: ses.ans[i] })).filter(x => x.a !== make(x.k, x.s).a), min: Math.round(((ses.full ? 10800 : 3300) - ses.left) / 60) };
   P.tests.push(T); P.hist[today()] = Math.round(estimate().score * 10) / 10; ses = null; save(); go('result', T.id);
 }
@@ -179,13 +183,32 @@ function dayHTML() {
   const d = P.td?.d, t = d && P.dr?.[d]; if (!t) return ''; const whole = t[0] + t[1] === P.days[d], is = d === today(), ks = Object.keys(P.td.sk).filter(k => SK[k]).sort((a, b) => P.td.sk[b][1] - P.td.sk[a][1]);
   const by = TOPICS.map(T => [T.t, ks.filter(k => T.k.includes(k)).reduce((a, k) => [a[0] + P.td.sk[k][0], a[1] + P.td.sk[k][1]], [0, 0])]).filter(x => x[1][0] + x[1][1]);
   return `<section class="les" style="margin-top:18px"><h3>${is ? 'Today' : 'Last practice, ' + dt(d).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</h3><p class="big" style="margin-top:10px;font-size:clamp(34px,6vw,50px)">${rw(t)}</p><p style="margin-top:8px">${pct(t)}% of ${t[0] + t[1]} answers${whole ? '' : '. Earlier answers from this day aren\u2019t split out'}</p><span class="rb" style="margin-top:12px" aria-hidden="true"><u style="flex:${t[0]}"></u><u class="x" style="flex:${t[1]}"></u></span>
-  ${by.length > 1 ? `<div class="two" style="gap:0 40px;margin-top:10px">${by.map(x => `<div class="dl"><span>${x[0]}</span><b>${rw(x[1])}</b></div>`).join('')}</div>` : ''}<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:500;min-height:44px;padding-top:9px">See each skill</summary>${ks.map(k => `<div class="dl"><span>${SK[k].t}</span><b>${rw(P.td.sk[k])}</b></div>`).join('')}</details></section>`;
+  ${by.length > 1 ? `<div class="two" style="gap:0 40px;margin-top:10px">${by.map(x => `<div class="dl"><span>${x[0]}</span><b>${rw(x[1])}</b></div>`).join('')}</div>` : ''}<button class="b" style="margin-top:16px" data-a="log" data-v="${d}">See every question</button><details style="margin-top:8px"><summary style="cursor:pointer;font-weight:500;min-height:44px;padding-top:9px">See each skill</summary>${ks.map(k => `<div class="dl"><span>${SK[k].t}</span><b>${rw(P.td.sk[k])}</b></div>`).join('')}</details></section>`;
 }
+const logRows = () => (P.log || []).map(x => { const [t, k, s, p, ok, m] = x.split('|'); return { t: +t, d: iso(new Date(+t)), k, s: +s, p: p === '' ? null : +p, ok: ok === '1', m }; }).filter(x => SK[x.k]);
+function logDays() { return [...new Set([...logRows().map(x => x.d), ...Object.values(P.miss).map(m => m.d), ...Object.keys(P.days)])].sort().reverse(); }
+function logFor(d) {
+  const L = logRows().filter(x => x.d === d), have = new Set(L.map(x => x.k + ':' + x.s));
+  const old = Object.entries(P.miss).filter(([id, m]) => m.d === d && !have.has(id) && SK[id.split(':')[0]]).map(([id]) => ({ t: 0, d, k: id.split(':')[0], s: +id.split(':')[1], p: null, ok: false, m: 'p' }));
+  return { rows: [...old, ...L], gap: Math.max(0, (P.days[d] || 0) - L.length - old.length) };
+}
+let logF = 'all', logBack = 'prog';
+const logBody = x => { const q = make(x.k, x.s); return `${q.fig ? `<div class="figw">${q.fig}</div>` : ''}<div class="opts">${q.opts.map((o, i) => `<div class="opt ${i === q.a ? 'good' : i === x.p ? 'bad' : ''}"><b>${'ABCD'[i]}</b><span>${o.h}${i === x.p || (i === q.a && x.ok) ? ' <span class="sm" style="font-weight:600">(picked)</span>' : i === q.a ? ' <span class="sm" style="font-weight:600">(right answer)</span>' : ''}</span></div>`).join('')}</div>${x.p === -1 ? `<p style="margin-top:12px;font-weight:500">${x.m === 't' ? 'Left blank.' : 'Tapped \u201cI don\u2019t know this yet.\u201d'}</p>` : ''}${!x.ok && x.p >= 0 && x.p !== null && q.opts[x.p]?.n ? `<p style="margin-top:12px">${q.opts[x.p].n}</p>` : ''}<div class="why" style="margin-top:12px">${q.why}</div>`; };
+function logHTML() {
+  const days = logDays(), d = days.includes(arg) ? arg : days[0]; if (!d) return `<div class="w sec"><h2>Questions</h2><p style="margin-top:8px">No answers yet.</p></div>`;
+  const { rows, gap } = logFor(d), i = days.indexOf(d), n = { all: rows.length, wrong: rows.filter(x => !x.ok).length, right: rows.filter(x => x.ok).length }, L = rows.map((x, j) => ({ ...x, j })).filter(x => logF === 'all' || x.ok === (logF === 'right'));
+  return `<div class="w sec" style="max-width:860px"><button class="b s" data-a="logback">Back</button><h2 style="margin-top:20px">${d === today() ? 'Today\u2019s questions' : dt(d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
+  ${days.length > 1 ? `<div class="row" style="margin-top:12px"><button class="b s" data-a="log" data-v="${days[i + 1] || ''}" ${days[i + 1] ? '' : 'disabled'}>Earlier day</button><button class="b s" data-a="log" data-v="${days[i - 1] || ''}" ${days[i - 1] ? '' : 'disabled'}>Later day</button></div>` : ''}
+  <div class="row" style="margin-top:16px;gap:8px" role="group" aria-label="Show">${[['all', 'All'], ['wrong', 'Wrong'], ['right', 'Right']].map(([v, t]) => `<button class="b ${logF === v ? '' : 's'}" data-a="logf" data-v="${v}" aria-pressed="${logF === v}">${t} (${n[v]})</button>`).join('')}</div>
+  ${gap ? `<p class="soft sm" style="margin-top:14px">${gap} more ${gap === 1 ? 'answer' : 'answers'} from this day only ${gap === 1 ? 'has' : 'have'} a count. The app started saving every question on December 28.</p>` : ''}
+  <div style="margin-top:8px">${L.map(x => `<details class="lq" data-i="${x.j}"><summary><span class="mk ${x.ok ? 'ok' : 'no'}">${x.ok ? 'Right' : 'Wrong'}</span><span><span class="sm soft">${SK[x.k].t}${x.m === 'c' ? ', check-up' : x.m === 't' ? ', test' : x.m === 'r' ? ', recheck' : ''}</span><span class="qs">${make(x.k, x.s).q}</span></span></summary><div class="lb"></div></details>`).join('') || `<p style="margin-top:16px">${logF === 'all' ? 'No saved questions for this day.' : `None ${logF} here.`}</p>`}</div></div>`;
+}
+document.addEventListener('toggle', e => { const x = e.target; if (!x.matches?.('.lq') || !x.open) return; const b = x.querySelector('.lb'); if (!b.innerHTML) { const days = logDays(), d = days.includes(arg) ? arg : days[0]; b.innerHTML = logBody(logFor(d).rows[+x.dataset.i]); } }, true);
 function rwHTML() {
   const all = tally(Object.keys(SK)); if (!(all[0] + all[1])) return '';
   const days = Object.keys(P.dr || {}).filter(d => P.dr[d][0] + P.dr[d][1] === P.days[d]).sort().reverse().slice(0, 7);
   return `<h3 style="margin-top:34px">All answers so far</h3><p style="margin-top:8px"><b style="font-weight:600;font-size:22px">${rw(all)}</b> <span class="soft">${pct(all)}% of ${all[0] + all[1]} answers</span></p><div class="two" style="margin-top:4px">${[...EXAM, TOPICS[0]].map(t => { const c = tally(t.k), n = c[0] + c[1]; return `<button class="rw" data-a="topic" data-v="${t.id}"><span>${t.t}</span><b>${n ? rw(c) : 'No answers yet'}</b><span class="rb" aria-hidden="true">${n ? `<u style="flex:${c[0]}"></u><u class="x" style="flex:${c[1]}"></u>` : ''}</span></button>`; }).join('')}</div><p class="soft sm" style="margin-top:12px">Tap a topic to see each skill. \u201cI don\u2019t know this yet\u201d counts as wrong.</p>
-  ${days.length ? `<h3 style="margin-top:26px">Recent days</h3>${days.map(d => `<div class="line"><span>${d === today() ? 'Today' : dt(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span><b style="font-weight:600">${rw(P.dr[d])}</b></div>`).join('')}` : ''}`;
+  ${days.length ? `<h3 style="margin-top:26px">Recent days</h3>${days.map(d => `<div class="line"><span>${d === today() ? 'Today' : dt(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span><span class="row"><b style="font-weight:600">${rw(P.dr[d])}</b><button class="b s" data-a="log" data-v="${d}">See questions</button></span></div>`).join('')}` : ''}`;
 }
 const missedHTML = () => { const m = missed().sort((a, b) => a.d < b.d ? 1 : -1), list = m.slice(0, 20); return list.length ? `<h3 style="margin-top:32px">Questions she missed</h3><p class="soft sm">${m.length > 20 ? `The latest 20 of ${m.length}. ` : ''}Tap one to see it with the answer. They leave the list once she gets them right in Fix my mistakes. Check-up misses aren\u2019t listed.</p>${list.map(x => { const q = make(x.k, x.s); return `<details class="ex"><summary style="cursor:pointer;font-weight:500">${SK[x.k].t} <span class="soft sm">${nice(x.d)}</span></summary><div class="stem" style="margin-top:14px">${q.q}</div>${q.fig ? `<div class="figw">${q.fig}</div>` : ''}<p class="ans">Answer: ${q.opts[q.a].h}</p><div class="why">${q.why}</div></details>`; }).join('')}` : ''; };
 function climb() {
@@ -203,6 +226,7 @@ function climb() {
   el.setAttribute('viewBox', `0 0 ${W} ${H}`); el.innerHTML = s;
 }
 const VIEWS = {
+  log: () => logHTML(),
   setup: () => window.__m8Join ? `<div class="hero"><div class="w" style="grid-template-columns:minmax(0,1fr);max-width:640px"><div><h1>${joinErr ? 'Couldn\u2019t load the climb' : 'Loading your climb\u2026'}</h1><p>${joinErr ? 'Check the internet connection, then open the family link again.' : 'This takes a few seconds the first time.'}</p></div></div></div>` : `<div class="hero"><div class="w" style="grid-template-columns:minmax(0,1fr);max-width:640px"><div><h1>Set up the climb</h1><p>A parent does this once, on a parent\u2019s phone.</p></div></div></div><div class="w sec" style="max-width:640px"><form id="setup"><label for="nm">Student's first name</label><input type="text" id="nm" maxlength="20" autocomplete="off"><label for="cd">Parent code (4 digits)</label><input type="tel" inputmode="numeric" id="cd" maxlength="4" autocomplete="off"><p class="soft sm" style="margin-top:8px">The code opens the Parent page, where you can see progress and start over.</p><p class="err" id="er">${esc(msg)}</p><button class="b" style="margin-top:14px">Start</button></form></div>`,
   home: () => {
     if (showWel()) return welHTML();
@@ -283,7 +307,7 @@ function doneHTML() {
 function draw() {
   if (!G.code) view = 'setup'; else if (view === 'setup') view = 'home';
   $('#app').innerHTML = VIEWS[view](); $('#nav').hidden = $('#fbtn').hidden = view === 'setup';
-  $('#nav').querySelectorAll('button').forEach(b => { const on = b.dataset.v === ({ topic: 'home', lesson: 'home', result: 'tests', ses: ses?.type === 'test' ? 'tests' : 'home' }[view] || view); on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
+  $('#nav').querySelectorAll('button').forEach(b => { const on = b.dataset.v === ({ topic: 'home', lesson: 'home', result: 'tests', log: logBack, ses: ses?.type === 'test' ? 'tests' : 'home' }[view] || view); on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
   if (view === 'home' && showWel()) $('#nav').hidden = $('#fbtn').hidden = true;
   climb(); if ($('#fqr')) window.__m8QR?.($('#fqr'));
 }
@@ -291,8 +315,9 @@ const F = (n, d) => `<span class="fr"><span>${n}</span><span class="sr">/</span>
 const SHEET = [['Length', [['1 mile', '1,760 yards'], ['1 yard', '3 feet'], ['1 foot', '12 inches'], ['1 kilometer', '1,000 meters'], ['1 meter', '100 centimeters'], ['1 centimeter', '10 millimeters']]], ['Volume and weight', [['1 gallon', '4 quarts'], ['1 quart', '2 pints'], ['1 pint', '2 cups'], ['1 cup', '8 fluid ounces'], ['1 liter', '1,000 milliliters'], ['1 ton', '2,000 pounds'], ['1 pound', '16 ounces'], ['1 kilogram', '1,000 grams'], ['1 gram', '1,000 milligrams']]], ['Circumference and area', [['Circumference of a circle', 'C = 2πr or C = πd'], ['Triangle', `A = ${F(1, 2)}bh`], ['Rectangle or parallelogram', 'A = bh'], ['Trapezoid', `A = ${F(1, 2)}(b₁ + b₂)h`], ['Circle', 'A = πr²']]], ['Surface area', [['Prism, lateral', 'S = Ph'], ['Prism, total', 'S = Ph + 2B'], ['Pyramid, lateral', `S = ${F(1, 2)}Pl`], ['Pyramid, total', `S = ${F(1, 2)}Pl + B`], ['Cylinder, lateral', 'S = 2πrh'], ['Cylinder, total', 'S = 2πrh + 2πr²']]], ['Volume', [['Prism or cylinder', 'V = Bh'], ['Pyramid or cone', `V = ${F(1, 3)}Bh`], ['Sphere', `V = ${F(4, 3)}πr³`]]], ['Lines', [['Slope-intercept form', 'y = mx + b'], ['Slope', `m = ${F('y₂ − y₁', 'x₂ − x₁')}`], ['Direct variation', 'y = kx']]], ['More', [['Simple interest', 'I = Prt'], ['Compound interest', 'A = P(1 + r)ᵗ'], ['Pythagorean theorem', 'a² + b² = c²']]], ['Time', [['1 year', '12 months'], ['1 year', '52 weeks'], ['1 week', '7 days'], ['1 day', '24 hours']]]];
 const dlg = $('#dlg'), show = h => { $('#dlgb').innerHTML = h; dlg.showModal(); dlg.scrollTop = 0; };
 const ACT = {
+  log: v => { if (view !== 'log') { logBack = view === 'parent' ? 'parent' : 'prog'; logF = 'all'; } go('log', v); }, logf: v => { logF = v; const y = scrollY; draw(); scrollTo(0, y); }, logback: () => go(logBack),
   welnext: () => { wel++; draw(); scrollTo(0, 0); $('#wh')?.focus({ preventScroll: true }); }, welback: () => { wel--; draw(); scrollTo(0, 0); }, welskip: () => { endWel(); go('home'); }, welgo: () => { endWel(); const t = nextCheck(); t && startCheck(t); }, welshow: () => { replay = true; wel = 0; go('home'); },
-  tab: v => { if (view === 'parent' && v !== 'parent') unlocked = false; if (ses?.done) ses = null; go(v); },
+  tab: v => { if ((view === 'parent' || view === 'log') && v !== 'parent') unlocked = false; if (ses?.done) ses = null; go(v); },
   topic: v => { if (ses?.done) ses = null; go('topic', v); }, lesson: v => { exSeed = 1; go('lesson', v); }, another: () => { exSeed++; draw(); },
   lesdone: v => { P.les[v] = 1; exSeed = 1; save(); draw(); scrollTo(0, 0); },
   peek: () => { const k = cur().k, q = make(k, 99 * 7331); show(`<div class="row sp"><h2>${SK[k].t}</h2><button class="b s" data-a="close">Close</button></div><div class="les"><ul>${SK[k].l.map(x => `<li>${x}</li>`).join('')}</ul></div><div class="ex"><h3 style="margin-bottom:12px">Example</h3>${stemHTML(q)}<p class="ans">Answer: ${q.opts[q.a].h}</p><div class="why">${q.why}</div></div>`); },
