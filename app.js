@@ -8,7 +8,7 @@ const daysTo = s => Math.round((dt(s) - dt(today())) / 864e5), nice = s => dt(s)
 const TEST = '2027-06-02', SIGN = ['2027-04-16', '2027-04-29'], PASS = 52, FULL = 65, EXAM = TOPICS.filter(t => t.w), topicOf = k => TOPICS.find(t => t.k.includes(k));
 
 // ---------- saved data. P = her progress. G = parent settings. Kept apart so two devices never overwrite each other. ----------
-const blankP = e => ({ v: 1, e: e || 0, sk: {}, days: {}, hist: {}, tests: [], miss: {}, chk: {}, les: {}, seen: {} });
+const blankP = e => ({ v: 1, e: e || 0, sk: {}, days: {}, hist: {}, tests: [], miss: {}, chk: {}, les: {}, seen: {}, dr: {}, td: null });
 let P = blankP(), G = { v: 1, u: 0, e: 0, name: '', code: '' }, ses = null, sync = 'device';
 const LS = { get(k) { try { return JSON.parse(localStorage.getItem('m8-' + k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem('m8-' + k, JSON.stringify(v)); } catch {} } };
 function mergeP(a, b) {
@@ -17,6 +17,8 @@ function mergeP(a, b) {
   for (const k of new Set([...Object.keys(a.sk), ...Object.keys(b.sk)])) { const x = a.sk[k], y = b.sk[k]; o.sk[k] = !x ? y : !y ? x : y.n > x.n ? y : x; }
   for (const d of new Set([...Object.keys(a.days), ...Object.keys(b.days)])) o.days[d] = Math.max(a.days[d] || 0, b.days[d] || 0);
   for (const f of ['hist', 'chk', 'les', 'seen']) o[f] = { ...(b[f] || {}), ...(a[f] || {}) };
+  for (const d of new Set([...Object.keys(a.dr || {}), ...Object.keys(b.dr || {})])) { const x = a.dr?.[d] || [0, 0], y = b.dr?.[d] || [0, 0]; o.dr[d] = y[0] + y[1] > x[0] + x[1] ? y : x; }
+  const sz = t => t ? Object.values(t.sk).reduce((n, v) => n + v[0] + v[1], 0) : 0; o.td = !a.td ? b.td : !b.td ? a.td : a.td.d !== b.td.d ? (a.td.d > b.td.d ? a.td : b.td) : sz(b.td) > sz(a.td) ? b.td : a.td;
   o.daily = [a.daily, b.daily].filter(Boolean).sort().pop();
   o.tests = [...new Map([...b.tests, ...a.tests].map(t => [t.id, t])).values()].sort((x, y) => x.id - y.id);
   for (const k of new Set([...Object.keys(a.miss), ...Object.keys(b.miss)])) { const x = a.miss[k], y = b.miss[k]; o.miss[k] = x && y ? { d: x.d, f: x.f || y.f || 0 } : x || y; }
@@ -46,7 +48,7 @@ async function connect() {
     const [p, g] = await Promise.all([db.doc('math/progress').get(), db.doc('math/parent').get()]);
     if (p.metadata?.fromCache && !p.exists) return;
     const first = !G.code; takeG(parse(g)); P = mergeP(P, parse(p)); if ((G.e || 0) > (P.e || 0)) P = blankP(G.e);
-    window.__m8Join = false; ready = true; save(); if (first && G.code) go('home'); else if (!ses || ses.done) draw();
+    window.__m8Join = false; backfill(); ready = true; save(); if (first && G.code) go('home'); else if (!ses || ses.done) draw();
     db.doc('math/progress').onSnapshot(s => { const r = parse(s); if (!r) return; const was = JSON.stringify(P); P = mergeP(P, r); sentP = JSON.stringify(r); if (JSON.stringify(P) !== was) { LS.set('p', P); if (idle()) draw(); } }, () => setSync('offline'));
     db.doc('math/parent').onSnapshot(s => { if (takeG(parse(s))) { LS.set('g', G); if (idle()) draw(); } }, () => {});
   } catch { setSync('offline'); if (window.__m8Join) { joinErr = true; draw(); } }
@@ -68,6 +70,8 @@ function answer(k, ok, mode, s) {
   } else if (r.st === 'D') { if (mode === 'test' && !ok && r.rc) { r.rc = 0; r.due = d; } else if (mode === 'test' && !ok) r.due = d; }
   else if (r.h.length === 10 && right(r.h) >= 8 && r.dd >= 2) { r.st = 'D'; r.due = addDays(d, 21); r.rc = 0; r.f = 0; }
   P.sk[k] = r; P.days[d] = (P.days[d] || 0) + 1;
+  const dr = (P.dr ||= {})[d] || [0, 0]; P.dr[d] = ok ? [dr[0] + 1, dr[1]] : [dr[0], dr[1] + 1]; // right and wrong per day
+  if (P.td?.d !== d) P.td = { d, sk: {} }; const v = P.td.sk[k] || [0, 0]; P.td.sk[k] = ok ? [v[0] + 1, v[1]] : [v[0], v[1] + 1]; // the latest day, skill by skill
   if (s != null && mode !== 'check') { const id = k + ':' + s; if (!ok) P.miss[id] = { d, f: 0 }; else if (P.miss[id]) P.miss[id] = { ...P.miss[id], f: 1 }; const ks = Object.keys(P.miss); if (ks.length > 250) ks.filter(x => P.miss[x].f).slice(0, 60).forEach(x => delete P.miss[x]); }
   P.hist[d] = Math.round(estimate().score * 10) / 10;
 }
@@ -162,6 +166,28 @@ const dots = h => `<div class="dots" role="img" aria-label="${right(h)} of the l
 function week() { const d = new Date(), mon = addDays(today(), -((d.getDay() + 6) % 7)); return Array.from({ length: 7 }, (_, i) => addDays(mon, i)); }
 const dayOn = d => (P.days[d] || 0) >= 8;
 function streak() { let n = 0, m = week()[0]; const full = a => Array.from({ length: 7 }, (_, i) => addDays(a, i)).filter(dayOn).length >= 5; if (full(m)) n++; for (m = addDays(m, -7); full(m); m = addDays(m, -7)) n++; return n; }
+// Right and wrong totals. Every answer counts: check-up, practice, tests and redone mistakes.
+const tally = ks => ks.reduce((a, k) => [a[0] + rec(k).c, a[1] + rec(k).n - rec(k).c], [0, 0]);
+const rw = ([a, b]) => `${a} right, ${b} wrong`, pct = ([a, b]) => a + b ? Math.round(a / (a + b) * 100) : 0;
+// Answers given before the app kept daily counts: rebuild the latest day when every skill touched that day was new that day.
+function backfill() {
+  const d = Object.keys(P.days).sort().pop(); if (!d || (P.dr?.[d] && P.dr[d][0] + P.dr[d][1] === P.days[d] && P.td?.d === d)) return;
+  const ks = Object.keys(P.sk).filter(k => rec(k).t === d && rec(k).dd === 1), t = tally(ks); if (t[0] + t[1] !== P.days[d]) return;
+  (P.dr ||= {})[d] = t; P.td = { d, sk: Object.fromEntries(ks.map(k => [k, tally([k])])) };
+}
+function dayHTML() {
+  const d = P.td?.d, t = d && P.dr?.[d]; if (!t) return ''; const whole = t[0] + t[1] === P.days[d], is = d === today(), ks = Object.keys(P.td.sk).filter(k => SK[k]).sort((a, b) => P.td.sk[b][1] - P.td.sk[a][1]);
+  const by = TOPICS.map(T => [T.t, ks.filter(k => T.k.includes(k)).reduce((a, k) => [a[0] + P.td.sk[k][0], a[1] + P.td.sk[k][1]], [0, 0])]).filter(x => x[1][0] + x[1][1]);
+  return `<section class="les" style="margin-top:18px"><h3>${is ? 'Today' : 'Last practice, ' + dt(d).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</h3><p class="big" style="margin-top:10px;font-size:clamp(34px,6vw,50px)">${rw(t)}</p><p style="margin-top:8px">${pct(t)}% of ${t[0] + t[1]} answers${whole ? '' : '. Earlier answers from this day aren\u2019t split out'}</p><span class="rb" style="margin-top:12px" aria-hidden="true"><u style="flex:${t[0]}"></u><u class="x" style="flex:${t[1]}"></u></span>
+  ${by.length > 1 ? `<div class="two" style="gap:0 40px;margin-top:10px">${by.map(x => `<div class="dl"><span>${x[0]}</span><b>${rw(x[1])}</b></div>`).join('')}</div>` : ''}<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:500;min-height:44px;padding-top:9px">See each skill</summary>${ks.map(k => `<div class="dl"><span>${SK[k].t}</span><b>${rw(P.td.sk[k])}</b></div>`).join('')}</details></section>`;
+}
+function rwHTML() {
+  const all = tally(Object.keys(SK)); if (!(all[0] + all[1])) return '';
+  const days = Object.keys(P.dr || {}).filter(d => P.dr[d][0] + P.dr[d][1] === P.days[d]).sort().reverse().slice(0, 7);
+  return `<h3 style="margin-top:34px">All answers so far</h3><p style="margin-top:8px"><b style="font-weight:600;font-size:22px">${rw(all)}</b> <span class="soft">${pct(all)}% of ${all[0] + all[1]} answers</span></p><div class="two" style="margin-top:4px">${[...EXAM, TOPICS[0]].map(t => { const c = tally(t.k), n = c[0] + c[1]; return `<button class="rw" data-a="topic" data-v="${t.id}"><span>${t.t}</span><b>${n ? rw(c) : 'No answers yet'}</b><span class="rb" aria-hidden="true">${n ? `<u style="flex:${c[0]}"></u><u class="x" style="flex:${c[1]}"></u>` : ''}</span></button>`; }).join('')}</div><p class="soft sm" style="margin-top:12px">Tap a topic to see each skill. \u201cI don\u2019t know this yet\u201d counts as wrong.</p>
+  ${days.length ? `<h3 style="margin-top:26px">Recent days</h3>${days.map(d => `<div class="line"><span>${d === today() ? 'Today' : dt(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span><b style="font-weight:600">${rw(P.dr[d])}</b></div>`).join('')}` : ''}`;
+}
+const missedHTML = () => { const m = missed().sort((a, b) => a.d < b.d ? 1 : -1), list = m.slice(0, 20); return list.length ? `<h3 style="margin-top:32px">Questions she missed</h3><p class="soft sm">${m.length > 20 ? `The latest 20 of ${m.length}. ` : ''}Tap one to see it with the answer. They leave the list once she gets them right in Fix my mistakes. Check-up misses aren\u2019t listed.</p>${list.map(x => { const q = make(x.k, x.s); return `<details class="ex"><summary style="cursor:pointer;font-weight:500">${SK[x.k].t} <span class="soft sm">${nice(x.d)}</span></summary><div class="stem" style="margin-top:14px">${q.q}</div>${q.fig ? `<div class="figw">${q.fig}</div>` : ''}<p class="ans">Answer: ${q.opts[q.a].h}</p><div class="why">${q.why}</div></details>`; }).join('')}` : ''; };
 function climb() {
   const el = $('#climb'); if (!el) return; const W = el.clientWidth, H = el.clientHeight, L = 30, R = 34, T = 34, B = 28;
   const h = Object.entries(P.hist).sort((a, b) => a[0] < b[0] ? -1 : 1), s0 = h[0]?.[0] && h[0][0] < today() ? h[0][0] : today(), span = Math.max(1, (dt(TEST) - dt(s0)) / 864e5);
@@ -190,7 +216,7 @@ const VIEWS = {
     const t = TOPICS.find(x => x.id === arg), fin = doneT(t);
     return `<div class="w sec"><button class="b s" data-a="tab" data-v="home">Back to topics</button><div class="row sp" style="margin-top:20px"><div><h2>${t.t}</h2><p class="soft">${t.w ? `About ${t.w} of the 65 test questions` : 'Not on the test, but the test builds on these'}</p></div><button class="b" data-a="mix" data-v="${t.id}">Mix of this topic</button></div>
     ${fin ? '<div class="note"><b>You finished every skill here!</b></div>' : ''}
-    <div style="margin-top:20px">${t.k.map(k => { const r = rec(k), s = state(k); return `${t.sub?.[k] ? `<h3 style="padding:20px 0 12px">${t.sub[k]}</h3>` : ''}<div class="sk"><div><h3 style="font-size:18px;font-weight:500">${SK[k].t}</h3><p class="sm soft">${s === 'D' ? (r.rc ? 'Done for good' : r.kn && r.due ? `You already knew this. Quick recheck ${r.due <= today() ? 'is ready' : nice(r.due)}` : r.due ? `Done. Quick recheck ${r.due <= today() ? 'is ready' : nice(r.due)}` : 'Done') : s === 'H' ? 'This one\u2019s tricky. Ask a parent to work one with you.' : active(k) && r.n ? `${right(r.h)} of your last ${r.h.length} right${r.h.length >= 10 && right(r.h) >= 8 ? '. One more day to finish!' : ''}` : r.n ? 'New to you' : 'Not started'}</p>${active(k) && r.n ? dots(r.h) : ''}</div><div class="row"><button class="b s" data-a="lesson" data-v="${k}">Lesson</button><button class="b" data-a="skill" data-v="${k}">Practice</button></div></div>`; }).join('')}</div></div>`;
+    <div style="margin-top:20px">${t.k.map(k => { const r = rec(k), s = state(k); return `${t.sub?.[k] ? `<h3 style="padding:20px 0 12px">${t.sub[k]}</h3>` : ''}<div class="sk"><div><h3 style="font-size:18px;font-weight:500">${SK[k].t}</h3><p class="sm soft">${s === 'D' ? (r.rc ? 'Done for good' : r.kn && r.due ? `You already knew this. Quick recheck ${r.due <= today() ? 'is ready' : nice(r.due)}` : r.due ? `Done. Quick recheck ${r.due <= today() ? 'is ready' : nice(r.due)}` : 'Done') : s === 'H' ? 'This one\u2019s tricky. Ask a parent to work one with you.' : active(k) && r.n ? `${right(r.h)} of your last ${r.h.length} right${r.h.length >= 10 && right(r.h) >= 8 ? '. One more day to finish!' : ''}` : r.n ? 'New to you' : 'Not started'}</p>${r.n ? `<p class="sm">${rw([r.c, r.n - r.c])}</p>` : ''}${active(k) && r.n ? dots(r.h) : ''}</div><div class="row"><button class="b s" data-a="lesson" data-v="${k}">Lesson</button><button class="b" data-a="skill" data-v="${k}">Practice</button></div></div>`; }).join('')}</div></div>`;
   },
   lesson: () => lessonHTML(arg, `<button class="b" data-a="skill" data-v="${arg}">Practice this</button><button class="b s" data-a="another">Another example</button><button class="b s" data-a="topic" data-v="${topicOf(arg).id}">Back</button>`),
   tests: () => {
@@ -206,9 +232,10 @@ const VIEWS = {
   },
   prog: () => {
     const e = estimate(), ok = estReady(), all = EXAM.flatMap(t => t.k), D = all.filter(isD).length, h = all.filter(stuck), nx = PATH.filter(k => !isD(k)).slice(0, 3);
-    return `<div class="w sec"><h2>Progress</h2><div class="two" style="margin-top:20px"><div><p class="big">${ok ? Math.round(e.score) + ' of 65' : D + ' of ' + all.length}</p><p style="margin-top:12px">${ok ? `Estimated score if the test were today. ${e.score >= PASS ? 'That would pass.' : `${Math.ceil(PASS - e.score)} more to reach 52.`} ${e.score >= 38 ? `Chance of passing today: ${oddsText(e.odds)}.` : ''}` : 'Skills done. Your estimated score shows up once you\u2019ve tried 15 skills.'}</p><p class="soft sm" style="margin-top:8px">${ok ? `${D} of ${all.length} skills done. ` : ''}The estimate is a best guess from your recent answers.</p></div><div><h3>Up next</h3>${nx.map(k => `<div class="line"><span>${SK[k].t}</span><button class="b s" data-a="skill" data-v="${k}">Practice</button></div>`).join('') || '<p>Every skill is done. Time for practice tests!</p>'}</div></div>
-    <h3 style="margin-top:34px">By topic</h3><div class="two">${EXAM.map(t => `<div class="tr"><span>${t.t}</span><b>${t.k.filter(isD).length} of ${t.k.length}</b><div style="grid-column:1/-1">${seg(t)}</div></div>`).join('')}</div>${legend}
-    <h3 style="margin-top:34px">Practice days</h3><p class="soft sm">Last 26 weeks. ${Object.keys(P.days).filter(dayOn).length} days so far.</p>${cal()}${h.length ? `<h3 style="margin-top:34px">Ask for help with</h3>${h.map(k => `<div class="line"><span>${SK[k].t}</span><button class="b s" data-a="lesson" data-v="${k}">Lesson</button></div>`).join('')}` : ''}<button class="b s" style="margin-top:32px" data-a="welshow">See the welcome again</button><p class="soft sm" id="sync" style="margin-top:20px">${syncText()}</p></div>`;
+    return `<div class="w sec"><h2>Progress</h2>${dayHTML()}<div class="two" style="margin-top:20px"><div><p class="big">${ok ? Math.round(e.score) + ' of 65' : D + ' of ' + all.length}</p><p style="margin-top:12px">${ok ? `Estimated score if the test were today. ${e.score >= PASS ? 'That would pass.' : `${Math.ceil(PASS - e.score)} more to reach 52.`} ${e.score >= 38 ? `Chance of passing today: ${oddsText(e.odds)}.` : ''}` : 'Skills done. Your estimated score shows up once you\u2019ve tried 15 skills.'}</p><p class="soft sm" style="margin-top:8px">${ok ? `${D} of ${all.length} skills done. ` : ''}The estimate is a best guess from your recent answers.</p></div><div><h3>Up next</h3>${nx.map(k => `<div class="line"><span>${SK[k].t}</span><button class="b s" data-a="skill" data-v="${k}">Practice</button></div>`).join('') || '<p>Every skill is done. Time for practice tests!</p>'}</div></div>
+    ${rwHTML()}
+    <h3 style="margin-top:34px">Skills by topic</h3><div class="two">${EXAM.map(t => `<div class="tr"><span>${t.t}</span><b>${t.k.filter(isD).length} of ${t.k.length}</b><div style="grid-column:1/-1">${seg(t)}</div></div>`).join('')}</div>${legend}
+    <h3 style="margin-top:34px">Practice days</h3><p class="soft sm">Last 26 weeks. ${(n => n === 1 ? '1 day' : n + ' days')(Object.keys(P.days).filter(dayOn).length)} so far.</p>${cal()}${h.length ? `<h3 style="margin-top:34px">Ask for help with</h3>${h.map(k => `<div class="line"><span>${SK[k].t}</span><button class="b s" data-a="lesson" data-v="${k}">Lesson</button></div>`).join('')}` : ''}<button class="b s" style="margin-top:32px" data-a="welshow">See the welcome again</button><p class="soft sm" id="sync" style="margin-top:20px">${syncText()}</p></div>`;
   },
   parent: () => {
     if (!unlocked) return `<div class="w sec" style="max-width:480px"><h2>Parent page</h2><form id="unlock"><label for="pc">Parent code</label><input type="password" inputmode="numeric" id="pc" maxlength="4" autocomplete="off"><p class="err">${esc(msg)}</p><button class="b" style="margin-top:14px">Open</button></form></div>`;
@@ -217,9 +244,12 @@ const VIEWS = {
     return `<div class="w sec"><div class="row sp"><h2>Parent page</h2><button class="b s" data-a="lock">Lock</button></div>
     ${Object.keys(P.days).length ? '' : '<div class="les"><h3>Get her started</h3><ol style="margin:10px 0 0;padding-left:22px;display:grid;gap:6px"><li>Scan the code under Add a device with her iPad.</li><li>She\u2019ll see a welcome that explains everything the first time she opens it.</li></ol></div>'}
     <div class="note">${dE < 0 ? 'The sign-up window for the June test has closed.' : dS > 0 ? `Sign-up for the June test runs April 16 to 29. It opens in ${dS} days.` : `Sign-up for the June test is open now. It closes April 29, in ${dE} days.`} Ask the school counselor to confirm.</div>
+    ${dayHTML()}
     <div class="two" style="margin-top:24px"><div><p class="big">${D} of ${all.length}</p><p style="margin-top:10px">test skills done. To finish by May 1, she would be at about ${pace} today.</p></div><div><p class="big">${estReady() ? Math.round(e.score) : '\u2013'}</p><p style="margin-top:10px">${estReady() ? `estimated score out of 65. Passing is 52. Chance of passing if the test were today: ${oddsText(e.odds)}.` : 'estimated score. It shows up once she has tried 15 skills.'}</p></div><div><p class="big">${on14}</p><p style="margin-top:10px">practice days in the last two weeks. The plan is 10.</p></div></div>
     <h3 style="margin-top:32px">Needs your help</h3>${h.length ? h.map(k => `<div class="line"><span><b style="font-weight:600">${SK[k].t}</b><br><span class="soft sm">${topicOf(k).t}. ${right(rec(k).h)} of the last ${rec(k).h.length} right</span></span><button class="b s" data-a="lesson" data-v="${k}">See the lesson</button></div>`).join('') : '<p class="soft" style="margin-top:6px">Nothing right now. A skill shows up here after two practice sets in a row with fewer than 4 of 6 right, or when half or more of her last 10 are wrong.</p>'}
-    <h3 style="margin-top:32px">Add a device</h3><p class="soft sm" style="max-width:62ch">Scan this with her iPad\u2019s camera, or send the link. Then tap Share and Add to Home Screen. Anyone with the link can open her practice, so keep it in the family.</p><div class="row" style="margin-top:12px"><div id="fqr" style="width:190px;background:#fff;border-radius:12px;overflow:hidden"></div><div style="flex:1 1 240px"><input type="text" id="flink" readonly aria-label="Family link" value="${esc(window.__m8Link())}"><button type="button" class="b s" style="margin-top:10px" data-a="copy">Copy link</button></div></div>
+    ${missedHTML()}
+    ${rwHTML()}
+    <h3 style="margin-top:32px">Add a device</h3><p class="soft sm" style="max-width:62ch">Scan this with the camera on your phone or her iPad, or send the link. Then tap Share and Add to Home Screen. Anyone with the link can open her practice, so keep it in the family.</p><div class="row" style="margin-top:12px"><div id="fqr" style="width:190px;background:#fff;border-radius:12px;overflow:hidden"></div><div style="flex:1 1 240px"><input type="text" id="flink" readonly aria-label="Family link" value="${esc(window.__m8Link())}"><button type="button" class="b s" style="margin-top:10px" data-a="copy">Copy link</button></div></div>
     <h3 style="margin-top:32px">Settings</h3><form id="sets" style="max-width:420px"><label for="s-nm">First name</label><input type="text" id="s-nm" maxlength="20" value="${esc(G.name)}"><label for="s-cd">New parent code (leave blank to keep it)</label><input type="tel" inputmode="numeric" id="s-cd" maxlength="4" autocomplete="off"><button class="b s" style="margin-top:14px">Save settings</button></form>
     <div style="margin-top:28px"><button class="b s" data-a="reset">${arg === 'sure' ? 'Tap again to erase all practice' : 'Start her practice over'}</button><p class="soft sm" style="margin-top:8px">Erases her answers and scores. Her name and the code stay.</p></div><p class="soft sm" id="sync" style="margin-top:20px">${syncText()}</p></div>`;
   },
@@ -290,5 +320,5 @@ addEventListener('pagehide', () => { LS.set('ses', ses); if (ready) push(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && ready) push(); });
 const ro = new ResizeObserver(climb); ro.observe($('#app'));
 P = mergeP(blankP(), LS.get('p')) || P; if (LS.get('p')) P = { ...blankP(), ...LS.get('p') }; G = { ...G, ...(LS.get('g') || {}) }; ses = LS.get('ses'); if (ses) { if (ses.done || !ses.items?.every(x => SK[x.k])) ses = null; else ses.last = Date.now(); }
-draw(); connect();
+backfill(); draw(); connect();
 }
