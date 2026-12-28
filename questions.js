@@ -637,6 +637,6 @@ function make(k, seed) {
   }
   throw new Error('no question for ' + k + ' ' + seed);
 }
-root.M8 = { S, TOPICS, PATH, make, strip, rng };
+root.M8 = { S, TOPICS, PATH, make, strip, rng, fig: { plane, F, N, $, line, term, sq, sup, pt } };
 if (typeof module !== 'undefined') module.exports = root.M8;
 })(typeof window !== 'undefined' ? window : globalThis);

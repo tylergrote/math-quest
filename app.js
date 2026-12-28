@@ -1,6 +1,6 @@
 {
 'use strict';
-const { S: SK, TOPICS, PATH, make, strip } = window.M8;
+const { S: SK, TOPICS, PATH, make, strip, G: GUIDE = {}, W: WIDGET = {} } = window.M8;
 const $ = s => document.querySelector(s), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pad = n => String(n).padStart(2, '0'), iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, today = () => iso(new Date());
 const dt = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }, addDays = (s, n) => { const d = dt(s); d.setDate(d.getDate() + n); return iso(d); };
@@ -8,7 +8,7 @@ const daysTo = s => Math.round((dt(s) - dt(today())) / 864e5), nice = s => dt(s)
 const TEST = '2027-06-02', SIGN = ['2027-04-16', '2027-04-29'], PASS = 52, FULL = 65, EXAM = TOPICS.filter(t => t.w), topicOf = k => TOPICS.find(t => t.k.includes(k));
 
 // ---------- saved data. P = her progress. G = parent settings. Kept apart so two devices never overwrite each other. ----------
-const blankP = e => ({ v: 1, e: e || 0, sk: {}, days: {}, hist: {}, tests: [], miss: {}, chk: {}, les: {}, seen: {}, dr: {}, td: null, log: [] });
+const blankP = e => ({ v: 1, e: e || 0, sk: {}, days: {}, hist: {}, tests: [], miss: {}, chk: {}, les: {}, gl: {}, seen: {}, dr: {}, td: null, log: [] });
 let P = blankP(), G = { v: 1, u: 0, e: 0, name: '', code: '' }, ses = null, sync = 'device';
 const LS = { get(k) { try { return JSON.parse(localStorage.getItem('m8-' + k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem('m8-' + k, JSON.stringify(v)); } catch {} } };
 function mergeP(a, b) {
@@ -16,7 +16,7 @@ function mergeP(a, b) {
   const o = blankP(a.e);
   for (const k of new Set([...Object.keys(a.sk), ...Object.keys(b.sk)])) { const x = a.sk[k], y = b.sk[k]; o.sk[k] = !x ? y : !y ? x : y.n > x.n ? y : x; }
   for (const d of new Set([...Object.keys(a.days), ...Object.keys(b.days)])) o.days[d] = Math.max(a.days[d] || 0, b.days[d] || 0);
-  for (const f of ['hist', 'chk', 'les', 'seen']) o[f] = { ...(b[f] || {}), ...(a[f] || {}) };
+  for (const f of ['hist', 'chk', 'les', 'gl', 'seen']) o[f] = { ...(b[f] || {}), ...(a[f] || {}) };
   for (const d of new Set([...Object.keys(a.dr || {}), ...Object.keys(b.dr || {})])) { const x = a.dr?.[d] || [0, 0], y = b.dr?.[d] || [0, 0]; o.dr[d] = y[0] + y[1] > x[0] + x[1] ? y : x; }
   o.log = [...new Set([...(a.log || []), ...(b.log || [])])].sort().slice(-4000);
   const sz = t => t ? Object.values(t.sk).reduce((n, v) => n + v[0] + v[1], 0) : 0; o.td = !a.td ? b.td : !b.td ? a.td : a.td.d !== b.td.d ? (a.td.d > b.td.d ? a.td : b.td) : sz(b.td) > sz(a.td) ? b.td : a.td;
@@ -54,7 +54,7 @@ async function connect() {
     db.doc('math/parent').onSnapshot(s => { if (takeG(parse(s))) { LS.set('g', G); if (idle()) draw(); } }, () => {});
   } catch { setSync('offline'); if (window.__m8Join) { joinErr = true; draw(); } }
 }
-const idle = () => view !== 'ses' && view !== 'log' && !document.activeElement?.matches('input');
+const idle = () => view !== 'ses' && view !== 'log' && view !== 'lesson' && !document.activeElement?.matches('input');
 
 // ---------- learning rules ----------
 const rec = k => P.sk[k] || { n: 0, c: 0, h: '', dd: 0, t: '', st: '', due: '', rk: '', rc: 0, f: 0 };
@@ -152,7 +152,7 @@ const WEL = [
     `<svg viewBox="0 0 400 260" aria-hidden="true"><path d="M0 260L70 205L130 220L215 130L262 150L330 62L400 120V260Z" fill="#ff9ecb"/><path d="M330 62L400 120V260H300Z" fill="#e0408c" opacity=".55"/><path d="M0 260L95 228L180 238L290 190L400 215V260Z" fill="#1b34a8"/><path d="M20 246C90 220 120 232 168 190S246 150 268 132 306 88 326 72" fill="none" stroke="#fff" stroke-width="5" stroke-dasharray="1 13" stroke-linecap="round"/><path d="M330 62V14" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M330 14l46 14-46 15z" fill="#ffd43b"/><circle cx="20" cy="246" r="10" fill="#ffd43b" stroke="#fff" stroke-width="4"/></svg>`],
   () => ['First, show what you know', `<p>The check-up has 7 short rounds. You can spread them over a few days. Anything you already know, you get to skip.</p><p>Some questions will be brand new to you, and that\u2019s fine. This isn\u2019t graded. If you haven\u2019t learned something, tap <b>I don\u2019t know this yet</b>.</p>`,
     `<svg viewBox="0 0 400 230" aria-hidden="true"><rect x="40" y="14" width="320" height="58" rx="15" fill="#fff"/><circle cx="72" cy="43" r="17" fill="#2646d4"/><path d="M64 43l6 7 11-14" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/><text x="104" y="49" style="fill:#151a3d">Know it? Skip ahead.</text><rect x="40" y="86" width="320" height="58" rx="15" fill="#fff"/><circle cx="72" cy="115" r="17" fill="#ffd43b"/><path d="M72 106v18M63 115h18" stroke="#151a3d" stroke-width="4.5" stroke-linecap="round"/><text x="104" y="121" style="fill:#151a3d">New to you? You\u2019ll learn it.</text><rect x="40" y="158" width="320" height="58" rx="15" fill="none" stroke="#fff" stroke-width="3"/><text x="200" y="193" text-anchor="middle">I don\u2019t know this yet</text></svg>`],
-  () => ['Then climb a little each day', `<p><b>Today\u2019s set</b> takes about ${minsNow()} minutes. Aim for 5 days a week. New skills start with a short lesson and an example.</p><p>A skill is done when you get <b>8 of your last 10</b> right, on at least 2 different days. A quick recheck comes about 3 weeks later.</p>`,
+  () => ['Then climb a little each day', `<p><b>Today\u2019s set</b> takes about ${minsNow()} minutes. Aim for 5 days a week. New skills start with a hands-on lesson.</p><p>A skill is done when you get <b>8 of your last 10</b> right, on at least 2 different days. A quick recheck comes about 3 weeks later.</p>`,
     `<svg viewBox="0 0 400 200" aria-hidden="true">${[...'MTWTFSS'].map((d, i) => `<rect x="${22 + i * 52}" y="20" width="44" height="50" rx="11" fill="${i < 5 ? '#ff9ecb' : 'none'}" stroke="${i < 5 ? '#ff9ecb' : '#ffffff80'}" stroke-width="3"/><text x="${44 + i * 52}" y="51" text-anchor="middle" style="fill:${i < 5 ? '#151a3d' : '#fff'}">${d}</text>`).join('')}${[1, 1, 0, 1, 1, 1, 1, 0, 1, 1].map((v, i) => `<circle cx="${38 + i * 36}" cy="118" r="13" fill="${v ? '#ffd43b' : 'none'}" stroke="${v ? '#ffd43b' : '#ffffff90'}" stroke-width="3"/>`).join('')}<text x="200" y="170" text-anchor="middle">8 of 10 right. Skill done!</text></svg>`],
   () => ['You\u2019ve got everything you need', `<p>Keep a calculator and scratch paper nearby. <b>Formulas</b> is always at the top, just like on the real test.</p><p>Every miss shows you how it works, and you can try it again in <b>Fix my mistakes</b>. If something stays tricky, ask a parent to work one with you.</p>`,
     `<svg viewBox="0 0 400 230" aria-hidden="true"><g transform="rotate(-5 120 120)"><rect x="40" y="26" width="170" height="186" rx="8" fill="#fff"/>${[56, 86, 116, 146, 176].map(y => `<path d="M40 ${y}H210" stroke="#cfd5f5" stroke-width="2"/>`).join('')}<text x="60" y="80" style="fill:#151a3d">y = 2x + 1</text><path d="M66 186L180 104" stroke="#e0408c" stroke-width="5" stroke-linecap="round"/><path d="M66 100V190H190" fill="none" stroke="#151a3d" stroke-width="3" stroke-linecap="round"/></g><rect x="246" y="30" width="122" height="178" rx="16" fill="#ff9ecb"/><path d="M340 30h12a16 16 0 0 1 16 16v146a16 16 0 0 1-16 16h-12z" fill="#e0408c" opacity=".3"/><rect x="260" y="46" width="94" height="38" rx="7" fill="#151a3d"/><text x="344" y="72" text-anchor="end">52</text>${[0, 1, 2, 3].map(a => [0, 1, 2].map(b => `<rect x="${260 + b * 33}" y="${98 + a * 25}" width="28" height="19" rx="5" fill="${b === 2 ? '#ffd43b' : '#fff'}"/>`).join('')).join('')}<g transform="rotate(28 222 170)"><rect x="214" y="92" width="16" height="104" fill="#ffd43b"/><path d="M214 196h16l-8 22z" fill="#fff"/><path d="M219 210h6l-3 8z" fill="#151a3d"/><rect x="214" y="80" width="16" height="14" rx="4" fill="#e0408c"/></g></svg>`]
@@ -162,6 +162,39 @@ function welHTML() {
   return `<section class="wel"><div><div class="art">${art}</div><div class="txt"><h1 id="wh" tabindex="-1">${h}</h1>${body}<div class="row"><button class="b y" data-a="${last ? (fresh1 ? 'welgo' : 'welskip') : 'welnext'}">${last ? (fresh1 ? 'Start the check-up' : 'Back to practice') : 'Next'}</button>${wel ? '<button class="b g" data-a="welback">Back</button>' : ''}${!last ? '<button class="lk" data-a="welskip">Skip</button>' : fresh1 ? '<button class="lk" data-a="welskip">Look around first</button>' : ''}</div><div class="pg" role="img" aria-label="Page ${wel + 1} of ${WEL.length}">${WEL.map((_, i) => `<u class="${i === wel ? 'on' : ''}"></u>`).join('')}</div></div></div></section>`;
 }
 const endWel = () => { LS.set('wel', P.e || 0); replay = false; wel = 0; };
+
+// ---------- guided lessons: explore and predict (guide.js), then a worked example, then one on her own with hints ----------
+let gd = null; // { k, i: step, ok, hints, bad: [] , q }
+const gSteps = k => [...(GUIDE[k] || [{ key: 1 }]), { ex: 1 }, { turn: 1 }, { key: 2 }];
+const whyLines = q => q.why.split('</p>').map(x => x.replace('<p>', '').trim()).filter(Boolean);
+const gEx = k => [1, 2, 3, 4, 5].map(i => make(k, i * 7331)).sort((a, b) => whyLines(b).length - whyLines(a).length)[0];
+function gStart(k) { if (!gd || gd.k !== k) { gd = { k, i: 0 }; gReset(); } return gd; }
+function gReset() { Object.assign(gd, { ok: 0, hints: 0, bad: [], q: null, w: null }); }
+const gStep = () => gSteps(gd.k)[gd.i];
+const mixUp = (a, seed) => { let h = 0; for (const c of seed) h = (h * 31 + c.charCodeAt(0)) >>> 0; return a.map((x, i) => [((h ^ (i * 2654435761)) >>> 0) % 997, x]).sort((p, q) => p[0] - q[0]).map(x => x[1]); };
+const gOpt = (h, i, st) => `<button class="opt ${st === 1 ? 'good' : st === 2 ? 'bad' : ''}" data-a="gpick" data-v="${i}" ${st ? 'disabled' : ''}><b>${'ABCD'[i]}</b><span>${h}</span></button>`;
+function gNote() { // the feedback box, filled in place so a widget she is moving is never redrawn
+  const st = gStep(), e = $('#gfb'); if (!e) return; let h = '';
+  if (st.ex || st.key) h = '';
+  else if (gd.ok) h = `<div class="fb r"><h3>${['Yes!', 'You got it!', 'That\u2019s it!', 'Nice!'][gd.i % 4]}</h3>${st.y ? `<p>${st.y}</p>` : st.turn ? `<div class="why">${gd.q.why}</div>` : ''}</div>`;
+  else if (st.turn && (gd.hints || gd.bad.length)) { const q = gd.q, n = q.opts[gd.bad.at(-1)]?.n, L = whyLines(q).slice(0, gd.hints); h = `<div class="fb">${gd.bad.length ? `<p style="margin:0"><b>Not quite.</b> ${n || 'Try a hint, then pick again.'}</p>` : ''}${L.map((x, i) => `<p><b>Hint ${i + 1}:</b> ${x}</p>`).join('')}</div>`; }
+  else if (gd.bad.length || gd.hints) h = `<div class="fb">${gd.bad.length ? '<p style="margin:0"><b>Not quite. Try another one.</b></p>' : ''}<p><b>Hint:</b> ${st.h}</p></div>`;
+  e.innerHTML = h; const n = $('#gn'); if (n) n.disabled = !gd.ok; const hb = $('#gh'); if (hb) { hb.hidden = !!gd.ok || (st.turn && gd.hints >= whyLines(gd.q).length); hb.textContent = st.w && gd.hints ? 'Show me' : st.turn && gd.hints ? 'Another hint' : 'Hint'; if (st.q && gd.hints) hb.hidden = true; }
+}
+const gHit = () => { if (gd && !gd.ok) { gd.ok = 1; gNote(); $('#gfb')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } };
+function gHTML(k, inSet) {
+  gStart(k); const S = gSteps(k), st = S[gd.i], n = S.length; let body = '';
+  const bul = `<div class="les"><ul>${SK[k].l.map(x => `<li>${x}</li>`).join('')}</ul></div>`;
+  if (st.w) body = `<p class="stem">${st.t}</p><div id="gw" class="gw"></div>`;
+  else if (st.q) { const O = mixUp(st.a.map((h, i) => [h, i]), st.q); body = `<p class="stem">${st.q}</p><div class="opts">${O.map(([h, i], j) => gOpt(h, j, gd.ok && i === 0 ? 1 : gd.bad.includes(j) ? 2 : gd.ok ? 3 : 0)).join('')}</div>`; }
+  else if (st.ex) { const q = gd.q ||= gEx(k), L = whyLines(q), c = gd.hints; body = `<p class="soft">Watch one get solved. Think about each step before you show it.</p><div style="margin-top:12px">${stemHTML(q)}</div><div class="exo">${q.opts.map((o, i) => `<div class="${c > L.length && i === q.a ? 'on' : ''}"><b>${'ABCD'[i]}</b> ${o.h}</div>`).join('')}</div><ol class="stp">${L.slice(0, c).map(x => `<li>${x}</li>`).join('')}</ol>${c > L.length ? `<p class="ans" style="font-weight:600;margin-top:12px">Answer: ${q.opts[q.a].h}</p>` : `<button class="b" style="margin-top:16px" data-a="gshow">${c === L.length ? 'Show the answer' : c ? 'Show the next step' : 'Show the first step'}</button>`}`; if (c > L.length) gd.ok = 1; }
+  else if (st.turn) { const q = gd.q ||= make(k, fresh(k)); body = `<p class="soft">Your turn. Take your time and use a hint if you want one. This one doesn\u2019t count.</p><div style="margin-top:12px">${stemHTML(q)}</div><div class="opts">${q.opts.map((o, i) => gOpt(o.h, i, gd.ok && i === q.a ? 1 : gd.bad.includes(i) ? 2 : gd.ok ? 3 : 0)).join('')}</div>`; }
+  else { gd.ok = 1; body = `${st.key === 2 ? '<p class="soft">Lesson done. Here\u2019s what to remember.</p>' : ''}${bul}`; }
+  const last = gd.i === n - 1;
+  return `<div class="w"><div class="q"><div class="row sp"><span class="soft">${inSet ? 'Lesson' : topicOf(k).t}</span>${last ? '' : `<button class="lk2" data-a="gskip">Skip the lesson</button>`}</div><h2 style="margin-top:2px">${SK[k].t}</h2><div class="gdots" role="img" aria-label="Step ${gd.i + 1} of ${n}">${S.map((_, i) => `<u class="${i < gd.i ? 'dn' : i === gd.i ? 'on' : ''}"></u>`).join('')}</div>${body}<div id="gfb" aria-live="polite"></div>
+  <div class="act">${last ? `<button class="b" data-a="${inSet ? 'lesdone' : 'skill'}" data-v="${k}">${inSet ? 'Start the questions' : 'Practice this'}</button><button class="b s" data-a="gagain">Do the lesson again</button>${inSet ? '' : `<button class="b s" data-a="topic" data-v="${topicOf(k).id}">Back to ${topicOf(k).t}</button>`}` : `<button class="b" id="gn" data-a="gnext" ${gd.ok ? '' : 'disabled'}>Next</button>${gd.i ? '<button class="b s" data-a="gback">Back</button>' : ''}${st.ex || st.key ? '' : '<button class="b s" id="gh" data-a="ghint">Hint</button>'}<button class="b s" data-a="${inSet ? 'tab' : 'topic'}" data-v="${inSet ? 'home' : topicOf(k).id}">${inSet ? 'Save and stop' : 'Close'}</button>`}</div></div></div>`;
+}
+function gMount() { const e = $('#gw'), st = gd && gStep(); if (e && st?.w) gd.w = WIDGET[st.w](e, st.o, gHit); if ($('#gfb')) gNote(); }
 
 // ---------- drawing ----------
 const seg = t => `<div class="seg" role="img" aria-label="${t.k.filter(isD).length} of ${t.k.length} skills done">${t.k.map(k => `<u class="${state(k)}"></u>`).join('')}</div>`;
@@ -242,7 +275,7 @@ const VIEWS = {
     ${fin ? '<div class="note"><b>You finished every skill here!</b></div>' : ''}
     <div style="margin-top:20px">${t.k.map(k => { const r = rec(k), s = state(k); return `${t.sub?.[k] ? `<h3 style="padding:20px 0 12px">${t.sub[k]}</h3>` : ''}<div class="sk"><div><h3 style="font-size:18px;font-weight:500">${SK[k].t}</h3><p class="sm soft">${s === 'D' ? (r.rc ? 'Done for good' : r.kn && r.due ? `You already knew this. Quick recheck ${r.due <= today() ? 'is ready' : nice(r.due)}` : r.due ? `Done. Quick recheck ${r.due <= today() ? 'is ready' : nice(r.due)}` : 'Done') : s === 'H' ? 'This one\u2019s tricky. Ask a parent to work one with you.' : active(k) && r.n ? `${right(r.h)} of your last ${r.h.length} right${r.h.length >= 10 && right(r.h) >= 8 ? '. One more day to finish!' : ''}` : r.n ? 'New to you' : 'Not started'}</p>${r.n ? `<p class="sm">${rw([r.c, r.n - r.c])}</p>` : ''}${active(k) && r.n ? dots(r.h) : ''}</div><div class="row"><button class="b s" data-a="lesson" data-v="${k}">Lesson</button><button class="b" data-a="skill" data-v="${k}">Practice</button></div></div>`; }).join('')}</div></div>`;
   },
-  lesson: () => lessonHTML(arg, `<button class="b" data-a="skill" data-v="${arg}">Practice this</button><button class="b s" data-a="another">Another example</button><button class="b s" data-a="topic" data-v="${topicOf(arg).id}">Back</button>`),
+  lesson: () => gHTML(arg),
   tests: () => {
     const T = P.tests.slice().reverse(), e = estimate(), r = ses && !ses.done && ses.type === 'test';
     return `<div class="w sec"><h2>Practice tests</h2><p class="soft" style="margin-top:6px;max-width:62ch">Just like the real one: no hints until the end, a calculator and scratch paper are fine, and the formula sheet is one tap away.</p>${r ? `<div class="note row sp"><b>You have a test in progress.</b><button class="b" data-a="resume">Keep going</button></div>` : ''}
@@ -279,8 +312,9 @@ const VIEWS = {
   },
   ses: () => {
     if (!ses) return VIEWS.home(); if (ses.done) return doneHTML(); if (ses.type === 'test') return testHTML();
-    const it = cur(), les = ses.type !== 'check' && !P.les[it.k] && !rec(it.k).kn && it.r == null;
-    if (les) return lessonHTML(it.k, `<button class="b" data-a="lesdone" data-v="${it.k}">Try some</button><button class="b s" data-a="another">Another example</button><button class="b s" data-a="tab" data-v="home">Save and stop</button>`, 'New skill');
+    // A lesson comes before the questions the first time she meets a skill, and once for skills she started before guided lessons existed.
+    const it = cur(), own = ses.type === 'skill' || (ses.type === 'daily' && it.k === ses.items[0].k), les = own && it.m !== 'recheck' && it.r == null && !isD(it.k) && !P.gl?.[it.k];
+    if (les) return gHTML(it.k, 1);
     const q = question(), dn = it.r != null, chk = ses.type === 'check';
     const name = { check: `Check-up: ${TOPICS.find(t => t.id === ses.topic)?.t}`, daily: 'Today\u2019s set', fix: 'Fix my mistakes', skill: SK[it.k].t, mix: 'Topic mix' }[ses.type];
     return `<div class="w"><div class="q"><div class="row sp"><b style="font-weight:600">${name}</b><button class="b s" data-a="tab" data-v="home">Save and stop</button></div><div class="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="${ses.items.length}" aria-valuenow="${ses.i}"><u style="width:${ses.i / ses.items.length * 100}%"></u></div>
@@ -289,8 +323,6 @@ const VIEWS = {
   }
 };
 const stemHTML = q => `<div class="stem">${q.q}</div>${q.fig ? `<div class="figw">${q.fig}</div>` : ''}`;
-let exSeed = 1;
-function lessonHTML(k, act, tag) { const q = make(k, exSeed * 7331); return `<div class="w"><div class="q"><p class="soft">${tag || topicOf(k).t}</p><h2 style="margin-top:4px">${SK[k].t}</h2><div class="les"><ul>${SK[k].l.map(x => `<li>${x}</li>`).join('')}</ul></div><div class="ex"><h3 style="margin-bottom:12px">Example</h3>${stemHTML(q)}<p class="ans">Answer: ${q.opts[q.a].h}</p><div class="why">${q.why}</div></div><div class="act">${act}</div></div></div>`; }
 function cal() { const a = addDays(week()[0], -175); return `<div class="cal" role="img" aria-label="Practice day calendar">${Array.from({ length: 7 }, (_, r) => Array.from({ length: 26 }, (_, c) => { const d = addDays(a, c * 7 + r); return `<u class="${dayOn(d) ? 'on' : ''}" ${d > today() ? 'style="opacity:.35"' : ''}></u>`; }).join('')).join('')}</div>`; }
 function testHTML() {
   const q = question(), a = ses.ans[ses.i], blank = ses.ans.filter(x => x < 0).length;
@@ -309,7 +341,7 @@ function draw() {
   $('#app').innerHTML = VIEWS[view](); $('#nav').hidden = $('#fbtn').hidden = view === 'setup';
   $('#nav').querySelectorAll('button').forEach(b => { const on = b.dataset.v === ({ topic: 'home', lesson: 'home', result: 'tests', log: logBack, ses: ses?.type === 'test' ? 'tests' : 'home' }[view] || view); on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
   if (view === 'home' && showWel()) $('#nav').hidden = $('#fbtn').hidden = true;
-  climb(); if ($('#fqr')) window.__m8QR?.($('#fqr'));
+  climb(); gMount(); if ($('#fqr')) window.__m8QR?.($('#fqr'));
 }
 const F = (n, d) => `<span class="fr"><span>${n}</span><span class="sr">/</span><span>${d}</span></span>`;
 const SHEET = [['Length', [['1 mile', '1,760 yards'], ['1 yard', '3 feet'], ['1 foot', '12 inches'], ['1 kilometer', '1,000 meters'], ['1 meter', '100 centimeters'], ['1 centimeter', '10 millimeters']]], ['Volume and weight', [['1 gallon', '4 quarts'], ['1 quart', '2 pints'], ['1 pint', '2 cups'], ['1 cup', '8 fluid ounces'], ['1 liter', '1,000 milliliters'], ['1 ton', '2,000 pounds'], ['1 pound', '16 ounces'], ['1 kilogram', '1,000 grams'], ['1 gram', '1,000 milligrams']]], ['Circumference and area', [['Circumference of a circle', 'C = 2πr or C = πd'], ['Triangle', `A = ${F(1, 2)}bh`], ['Rectangle or parallelogram', 'A = bh'], ['Trapezoid', `A = ${F(1, 2)}(b₁ + b₂)h`], ['Circle', 'A = πr²']]], ['Surface area', [['Prism, lateral', 'S = Ph'], ['Prism, total', 'S = Ph + 2B'], ['Pyramid, lateral', `S = ${F(1, 2)}Pl`], ['Pyramid, total', `S = ${F(1, 2)}Pl + B`], ['Cylinder, lateral', 'S = 2πrh'], ['Cylinder, total', 'S = 2πrh + 2πr²']]], ['Volume', [['Prism or cylinder', 'V = Bh'], ['Pyramid or cone', `V = ${F(1, 3)}Bh`], ['Sphere', `V = ${F(4, 3)}πr³`]]], ['Lines', [['Slope-intercept form', 'y = mx + b'], ['Slope', `m = ${F('y₂ − y₁', 'x₂ − x₁')}`], ['Direct variation', 'y = kx']]], ['More', [['Simple interest', 'I = Prt'], ['Compound interest', 'A = P(1 + r)ᵗ'], ['Pythagorean theorem', 'a² + b² = c²']]], ['Time', [['1 year', '12 months'], ['1 year', '52 weeks'], ['1 week', '7 days'], ['1 day', '24 hours']]]];
@@ -318,14 +350,18 @@ const ACT = {
   log: v => { if (view !== 'log') { logBack = view === 'parent' ? 'parent' : 'prog'; logF = 'all'; } go('log', v); }, logf: v => { logF = v; const y = scrollY; draw(); scrollTo(0, y); }, logback: () => go(logBack),
   welnext: () => { wel++; draw(); scrollTo(0, 0); $('#wh')?.focus({ preventScroll: true }); }, welback: () => { wel--; draw(); scrollTo(0, 0); }, welskip: () => { endWel(); go('home'); }, welgo: () => { endWel(); const t = nextCheck(); t && startCheck(t); }, welshow: () => { replay = true; wel = 0; go('home'); },
   tab: v => { if ((view === 'parent' || view === 'log') && v !== 'parent') unlocked = false; if (ses?.done) ses = null; go(v); },
-  topic: v => { if (ses?.done) ses = null; go('topic', v); }, lesson: v => { exSeed = 1; go('lesson', v); }, another: () => { exSeed++; draw(); },
-  lesdone: v => { P.les[v] = 1; exSeed = 1; save(); draw(); scrollTo(0, 0); },
+  topic: v => { if (ses?.done) ses = null; go('topic', v); }, lesson: v => { gd = null; go('lesson', v); },
+  gnext: () => { if (!gd.ok) return; gd.i++; gReset(); if (gd.i === gSteps(gd.k).length - 1) { (P.gl ||= {})[gd.k] = today(); save(); } draw(); scrollTo(0, 0); }, gback: () => { gd.i--; gReset(); draw(); scrollTo(0, 0); }, gagain: () => { gd.i = 0; gReset(); draw(); scrollTo(0, 0); },
+  gskip: () => { gd.i = gSteps(gd.k).length - 1; gReset(); draw(); scrollTo(0, 0); }, gshow: () => { gd.hints++; const y = scrollY; draw(); scrollTo(0, y); },
+  ghint: () => { const st = gStep(); if (st.w && gd.hints) { gd.w.set(st.s); return gHit(); } gd.hints++; gNote(); $('#gfb').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); },
+  gpick: v => { v = +v; const st = gStep(), ok = st.turn ? v === gd.q.a : mixUp(st.a.map((h, i) => i), st.q)[v] === 0; if (ok) gd.ok = 1; else { gd.bad.push(v); if (!st.turn) gd.hints = 1; } const y = scrollY; draw(); scrollTo(0, y); $('#gfb')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); },
+  lesdone: v => { P.les[v] = 1; (P.gl ||= {})[v] ||= today(); gd = null; save(); draw(); scrollTo(0, 0); },
   peek: () => { const k = cur().k, q = make(k, 99 * 7331); show(`<div class="row sp"><h2>${SK[k].t}</h2><button class="b s" data-a="close">Close</button></div><div class="les"><ul>${SK[k].l.map(x => `<li>${x}</li>`).join('')}</ul></div><div class="ex"><h3 style="margin-bottom:12px">Example</h3>${stemHTML(q)}<p class="ans">Answer: ${q.opts[q.a].h}</p><div class="why">${q.why}</div></div>`); },
   formulas: () => show(`<div class="row sp"><h2>Formula sheet</h2><button class="b s" data-a="close">Close</button></div><p class="soft sm" style="margin-top:6px">You get this same sheet on the real test.</p><div class="fs">${SHEET.map(s => `<section><h3>${s[0]}</h3>${s[1].map(r => `<p><span>${r[0]}</span><b>${/^\d/.test(r[0]) ? '= ' : ''}${r[1]}</b></p>`).join('')}</section>`).join('')}</div>`),
   copy: async () => { const i = $('#flink'), b = $('[data-a=copy]'); try { await navigator.clipboard.writeText(i.value); b.textContent = 'Copied'; } catch { i.select(); } },
   close: () => dlg.close(), resume: () => { ses.last = Date.now(); go('ses'); },
   check: () => { const t = nextCheck(); t && startCheck(t); }, daily: () => start('daily', dailySet()),
-  skill: v => start('skill', Array.from({ length: 6 }, () => ({ k: v }))),
+  skill: v => { if (view === 'lesson') { P.les[v] = 1; (P.gl ||= {})[v] ||= today(); gd = null; } start('skill', Array.from({ length: 6 }, () => ({ k: v }))); },
   mix: v => { const t = TOPICS.find(x => x.id === v), a = t.k.filter(k => P.les[k] || isD(k)), src = (a.length ? a : t.k.slice(0, 2)).slice().sort(() => Math.random() - .5); start('mix', Array.from({ length: 10 }, (_, i) => ({ k: src[i % src.length] })), {}); },
   fix: () => start('fix', missed().sort((a, b) => a.d < b.d ? -1 : 1).slice(0, 10).map(m => ({ k: m.k, s: m.s }))),
   pick: v => pick(+v), next, test: v => startTest(!!v), goq: v => { v = +v; if (v < 0 || v >= ses.items.length) return; ses.i = v; ses.sure = 0; pq = null; save(); draw(); scrollTo(0, 0); },
